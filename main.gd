@@ -1,5 +1,356 @@
 extends Node2D
+## Bubble shooter: aim by dragging, shoot by tapping.
+
+const R := 40.0
+const DY := R * 1.7320508
+const GRID_X := 40.0
+const ROOF_Y := 90.0
+const ROWS := 14
+const LOSE_ROW := 12
+const SPEED := 1800.0
+const CANNON := Vector2(360, 1150)
+const MAX_ANGLE := deg_to_rad(80.0)
+const TAP_SLOP := 24.0
+const COLORS := [
+	Color("f5d02e"), # yellow
+	Color("e8433f"), # red
+	Color("4cc95a"), # green
+	Color("3f7ff0"), # blue
+]
+
+enum State { AIM, FLYING, OVER }
+
+var grid: Array = []          # grid[row][col] = color index or -1
+var state := State.AIM
+var angle := 0.0              # radians from straight up, + is right
+var queue: Array = []         # [current, next1, next2]
+var proj_pos := Vector2.ZERO
+var proj_dir := Vector2.UP
+var proj_color := 0
+var score := 0
+var level := 1
+var falling: Array = []       # {pos, vel, color}
+var popping: Array = []       # {pos, color, t}
+
+var pressing := false
+var press_start := Vector2.ZERO
+var dragged := false
 
 
 func _ready() -> void:
-	print("RogueBubble started")
+	randomize()
+	_new_game()
+
+
+func _new_game() -> void:
+	score = 0
+	level = 1
+	_new_level()
+
+
+func _new_level() -> void:
+	grid.clear()
+	for r in ROWS:
+		var row := []
+		row.resize(_cols(r))
+		row.fill(-1)
+		grid.append(row)
+	var filled := mini(4 + level, 9)
+	for r in filled:
+		for c in _cols(r):
+			grid[r][c] = randi() % COLORS.size()
+	queue = [_random_color(), _random_color(), _random_color()]
+	angle = 0.0
+	state = State.AIM
+
+
+func _cols(r: int) -> int:
+	return 8 if r % 2 == 0 else 7
+
+
+func _cell_pos(r: int, c: int) -> Vector2:
+	return Vector2(GRID_X + R + c * 2.0 * R + (r % 2) * R, ROOF_Y + R + r * DY)
+
+
+func _present_colors() -> Array:
+	var found := {}
+	for r in ROWS:
+		for c in _cols(r):
+			if grid[r][c] >= 0:
+				found[grid[r][c]] = true
+	return found.keys()
+
+
+func _random_color() -> int:
+	var present := _present_colors()
+	if present.is_empty():
+		return randi() % COLORS.size()
+	return present[randi() % present.size()]
+
+
+func _neighbors(r: int, c: int) -> Array:
+	var out := []
+	var offs: Array
+	if r % 2 == 0:
+		offs = [[0, -1], [0, 1], [-1, -1], [-1, 0], [1, -1], [1, 0]]
+	else:
+		offs = [[0, -1], [0, 1], [-1, 0], [-1, 1], [1, 0], [1, 1]]
+	for o in offs:
+		var nr: int = r + o[0]
+		var nc: int = c + o[1]
+		if nr >= 0 and nr < ROWS and nc >= 0 and nc < _cols(nr):
+			out.append(Vector2i(nr, nc))
+	return out
+
+
+# ---------------------------------------------------------------- input
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			pressing = true
+			dragged = false
+			press_start = event.position
+		else:
+			if pressing and not dragged:
+				_tap()
+			pressing = false
+	elif event is InputEventMouseMotion and pressing:
+		if not dragged and event.position.distance_to(press_start) > TAP_SLOP:
+			dragged = true
+		if dragged:
+			_aim_at(event.position)
+
+
+func _aim_at(p: Vector2) -> void:
+	var d := p - CANNON
+	if d.y > -20.0:
+		d.y = -20.0
+	angle = clampf(atan2(d.x, -d.y), -MAX_ANGLE, MAX_ANGLE)
+
+
+func _tap() -> void:
+	if state == State.OVER:
+		_new_game()
+	elif state == State.AIM:
+		_shoot()
+
+
+func _shoot() -> void:
+	proj_color = queue[0]
+	proj_pos = CANNON
+	proj_dir = Vector2(sin(angle), -cos(angle))
+	state = State.FLYING
+
+
+# ---------------------------------------------------------------- update
+
+func _process(delta: float) -> void:
+	if state == State.FLYING:
+		_step_projectile(delta)
+	_update_effects(delta)
+	queue_redraw()
+
+
+func _collides(p: Vector2) -> bool:
+	if p.y - R <= ROOF_Y:
+		return true
+	for r in ROWS:
+		for c in _cols(r):
+			if grid[r][c] >= 0 and p.distance_to(_cell_pos(r, c)) < R * 1.85:
+				return true
+	return false
+
+
+func _step_projectile(delta: float) -> void:
+	var dist := SPEED * delta
+	while dist > 0.0 and state == State.FLYING:
+		var s := minf(dist, 8.0)
+		dist -= s
+		proj_pos += proj_dir * s
+		var left := GRID_X + R
+		var right := GRID_X + 16.0 * R - R
+		if proj_pos.x < left:
+			proj_pos.x = left + (left - proj_pos.x)
+			proj_dir.x = absf(proj_dir.x)
+		elif proj_pos.x > right:
+			proj_pos.x = right - (proj_pos.x - right)
+			proj_dir.x = -absf(proj_dir.x)
+		if _collides(proj_pos):
+			_land()
+
+
+func _land() -> void:
+	var best := Vector2i(-1, -1)
+	var best_d := INF
+	for r in ROWS:
+		for c in _cols(r):
+			if grid[r][c] < 0:
+				var d := proj_pos.distance_to(_cell_pos(r, c))
+				if d < best_d:
+					best_d = d
+					best = Vector2i(r, c)
+	grid[best.x][best.y] = proj_color
+
+	var group := _same_color_group(best)
+	if group.size() >= 3:
+		for cell in group:
+			_pop_cell(cell)
+		score += group.size() * 10
+		_drop_floating()
+	elif best.x >= LOSE_ROW:
+		state = State.OVER
+		return
+
+	if _present_colors().is_empty():
+		level += 1
+		score += 100
+		_new_level()
+		return
+
+	_advance_queue()
+	state = State.AIM
+
+
+func _same_color_group(start: Vector2i) -> Array:
+	var color: int = grid[start.x][start.y]
+	var seen := {start: true}
+	var stack := [start]
+	var out := []
+	while not stack.is_empty():
+		var cur: Vector2i = stack.pop_back()
+		out.append(cur)
+		for n in _neighbors(cur.x, cur.y):
+			if not seen.has(n) and grid[n.x][n.y] == color:
+				seen[n] = true
+				stack.append(n)
+	return out
+
+
+func _pop_cell(cell: Vector2i) -> void:
+	popping.append({"pos": _cell_pos(cell.x, cell.y), "color": grid[cell.x][cell.y], "t": 0.0})
+	grid[cell.x][cell.y] = -1
+
+
+func _drop_floating() -> void:
+	var seen := {}
+	var stack := []
+	for c in _cols(0):
+		if grid[0][c] >= 0:
+			var v := Vector2i(0, c)
+			seen[v] = true
+			stack.append(v)
+	while not stack.is_empty():
+		var cur: Vector2i = stack.pop_back()
+		for n in _neighbors(cur.x, cur.y):
+			if not seen.has(n) and grid[n.x][n.y] >= 0:
+				seen[n] = true
+				stack.append(n)
+	for r in ROWS:
+		for c in _cols(r):
+			if grid[r][c] >= 0 and not seen.has(Vector2i(r, c)):
+				falling.append({
+					"pos": _cell_pos(r, c),
+					"vel": Vector2(randf_range(-120.0, 120.0), randf_range(-300.0, -100.0)),
+					"color": grid[r][c],
+				})
+				grid[r][c] = -1
+				score += 20
+
+
+func _advance_queue() -> void:
+	queue.pop_front()
+	queue.append(_random_color())
+	var present := _present_colors()
+	for i in queue.size():
+		if not present.has(queue[i]):
+			queue[i] = _random_color()
+
+
+func _update_effects(delta: float) -> void:
+	for f in falling:
+		f.vel.y += 2600.0 * delta
+		f.pos += f.vel * delta
+	falling = falling.filter(func(f): return f.pos.y < 1500.0)
+	for p in popping:
+		p.t += delta * 4.0
+	popping = popping.filter(func(p): return p.t < 1.0)
+
+
+# ---------------------------------------------------------------- drawing
+
+func _draw_ball(pos: Vector2, color: int, radius: float = R, alpha: float = 1.0) -> void:
+	var col: Color = COLORS[color]
+	col.a = alpha
+	draw_circle(pos, radius - 1.0, col)
+	var hi := Color(1, 1, 1, 0.35 * alpha)
+	draw_circle(pos + Vector2(-radius * 0.3, -radius * 0.3), radius * 0.25, hi)
+	draw_arc(pos, radius - 1.0, 0.0, TAU, 32, Color(0, 0, 0, 0.25 * alpha), 2.0)
+
+
+func _draw() -> void:
+	draw_rect(Rect2(-200, -200, 1120, 1700), Color("1b1f33"))
+	draw_rect(Rect2(GRID_X, ROOF_Y - 10, 16.0 * R, 10), Color("5b6390"))
+	draw_rect(Rect2(GRID_X - 6, ROOF_Y - 10, 6, 1100), Color("5b6390"))
+	draw_rect(Rect2(GRID_X + 16.0 * R, ROOF_Y - 10, 6, 1100), Color("5b6390"))
+
+	var lose_y := ROOF_Y + LOSE_ROW * DY
+	draw_line(Vector2(GRID_X, lose_y), Vector2(GRID_X + 16.0 * R, lose_y), Color(1, 0.3, 0.3, 0.35), 3.0)
+
+	for r in ROWS:
+		for c in _cols(r):
+			if grid[r][c] >= 0:
+				_draw_ball(_cell_pos(r, c), grid[r][c])
+
+	for p in popping:
+		_draw_ball(p.pos, p.color, R * (1.0 + p.t * 0.5), 1.0 - p.t)
+	for f in falling:
+		_draw_ball(f.pos, f.color)
+
+	if state == State.AIM:
+		_draw_aim()
+	if state == State.FLYING:
+		_draw_ball(proj_pos, proj_color)
+
+	# cannon
+	var dir := Vector2(sin(angle), -cos(angle))
+	draw_line(CANNON, CANNON + dir * 90.0, Color("9aa3d6"), 26.0)
+	draw_circle(CANNON, 52.0, Color("39406b"))
+	if state != State.FLYING and state != State.OVER:
+		_draw_ball(CANNON, queue[0])
+	# next balls
+	draw_circle(Vector2(480, 1195), 34.0, Color("39406b"))
+	_draw_ball(Vector2(480, 1195), queue[1], 28.0)
+	draw_circle(Vector2(560, 1200), 26.0, Color("39406b"))
+	_draw_ball(Vector2(560, 1200), queue[2], 20.0)
+
+	var font := ThemeDB.fallback_font
+	draw_string(font, Vector2(GRID_X, 56), "Score %d" % score, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, Color.WHITE)
+	draw_string(font, Vector2(GRID_X, 56), "Level %d" % level, HORIZONTAL_ALIGNMENT_RIGHT, 16.0 * R, 36, Color("9aa3d6"))
+	if state == State.OVER:
+		draw_rect(Rect2(0, 480, 720, 260), Color(0, 0, 0, 0.7))
+		draw_string(font, Vector2(0, 590), "Game Over", HORIZONTAL_ALIGNMENT_CENTER, 720, 80, Color.WHITE)
+		draw_string(font, Vector2(0, 670), "Tap to restart", HORIZONTAL_ALIGNMENT_CENTER, 720, 40, Color("9aa3d6"))
+
+
+func _draw_aim() -> void:
+	var p := CANNON
+	var d := Vector2(sin(angle), -cos(angle))
+	var left := GRID_X + R
+	var right := GRID_X + 16.0 * R - R
+	var col := COLORS[queue[0]]
+	col.a = 0.6
+	var travelled := 0.0
+	for i in 160:
+		p += d * 12.0
+		travelled += 12.0
+		if p.x < left:
+			p.x = left + (left - p.x)
+			d.x = absf(d.x)
+		elif p.x > right:
+			p.x = right - (p.x - right)
+			d.x = -absf(d.x)
+		if _collides(p):
+			break
+		if i % 2 == 0 and travelled > 70.0:
+			draw_circle(p, 4.0, col)
