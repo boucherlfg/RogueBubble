@@ -20,6 +20,8 @@ const COLORS := [
 
 const RAINBOW := 4              # special multicolor ball: becomes the color that makes the biggest group
 const MEGA := 5                 # special type: mega ball (kind only; on the board it is a normal color + flag)
+const PAINT := 9                # special type: paint ball (kind only; on the board it is a normal color + flag)
+const PAINT_FLAG := 256         # flag bit on a queue/projectile value: this ball is a paint ball
 const BOMB := 8                 # special type: bomb ball (kind only; on the board it is a normal color + flag)
 const BOMB_FLAG := 128          # flag bit on a queue/projectile value: this ball is a bomb ball
 const BOMB_TURNS := 3           # shots after landing before a bomb explodes
@@ -47,6 +49,7 @@ var proj_color := 0
 var score := 0
 var level := 1
 var bag_specials: Array = []   # special balls in the bag (RAINBOW / MEGA), drawn with replacement
+var paints := {}              # Vector2i -> true for paint balls on the board (they chain with each other)
 var bombs := {}               # Vector2i -> turns left for bomb balls on the board
 var power := {}               # Vector2i -> true for power balls on the board
 var slow := {}                # Vector2i -> true for slow balls on the board (each adds 1 shot before the roof drops)
@@ -90,6 +93,7 @@ func _new_level() -> void:
 	slow.clear()
 	power.clear()
 	bombs.clear()
+	paints.clear()
 	popups.clear()
 	bonus = 0
 	grid.clear()
@@ -242,6 +246,7 @@ func _land() -> void:
 	var is_slow := (proj_color & SLOW_FLAG) != 0
 	var is_power := (proj_color & POWER_FLAG) != 0
 	var is_bomb := (proj_color & BOMB_FLAG) != 0
+	var is_paint := (proj_color & PAINT_FLAG) != 0
 	proj_color &= COLOR_MASK
 	if proj_color == RAINBOW:
 		proj_color = _best_color_for(best)
@@ -254,9 +259,14 @@ func _land() -> void:
 		power[best] = true
 	if is_bomb:
 		bombs[best] = BOMB_TURNS
+	if is_paint:
+		paints[best] = true
+		_paint_wave(best)
 	bonus = MEGA_BONUS * mega.size()
 
-	var group := _same_color_group(best)
+	var group := []
+	if not is_paint:  # paint balls never combo
+		group = _same_color_group(best)
 	if group.size() >= 3:
 		var combo := 1
 		for cell in group:
@@ -340,6 +350,23 @@ func _explode(cell: Vector2i) -> void:
 	popups.append({"pos": _cell_pos(cell.x, cell.y), "text": "BOOM +%d" % gained, "t": 0.0})
 
 
+## Repaints every ball touching the paint ball to its color. Paint balls caught in it repaint their own
+## neighbors the same way, so the paint chains from paint ball to paint ball. Nothing pops.
+func _paint_wave(origin: Vector2i) -> void:
+	var color: int = grid[origin.x][origin.y]
+	var visited := {origin: true}
+	var pending := [origin]
+	while not pending.is_empty():
+		var c: Vector2i = pending.pop_front()
+		for n in _neighbors(c.x, c.y):
+			if grid[n.x][n.y] < 0:
+				continue
+			grid[n.x][n.y] = color
+			if paints.has(n) and not visited.has(n):
+				visited[n] = true
+				pending.append(n)
+
+
 func _best_color_for(cell: Vector2i) -> int:
 	var best := _random_color()
 	var best_size := 0
@@ -355,7 +382,7 @@ func _best_color_for(cell: Vector2i) -> int:
 
 func _check_special() -> void:
 	while score >= next_special_at:
-		bag_specials.append([RAINBOW, MEGA, SLOW, POWER, BOMB][randi() % 5])
+		bag_specials.append([RAINBOW, MEGA, SLOW, POWER, BOMB, PAINT][randi() % 6])
 		next_special_at += SPECIAL_EVERY
 
 
@@ -372,6 +399,8 @@ func _draw_next_ball() -> int:
 			flag = POWER_FLAG
 		elif kind == BOMB:
 			flag = BOMB_FLAG
+		elif kind == PAINT:
+			flag = PAINT_FLAG
 		return _random_color() | flag
 	return _random_color()
 
@@ -393,7 +422,7 @@ func _same_color_group(start: Vector2i) -> Array:
 
 ## Color value for drawing a board ball (includes the mega flag).
 func _board_value(r: int, c: int) -> int:
-	return grid[r][c] | (MEGA_FLAG if mega.has(Vector2i(r, c)) else 0) | (SLOW_FLAG if slow.has(Vector2i(r, c)) else 0) | (POWER_FLAG if power.has(Vector2i(r, c)) else 0) | (BOMB_FLAG if bombs.has(Vector2i(r, c)) else 0)
+	return grid[r][c] | (MEGA_FLAG if mega.has(Vector2i(r, c)) else 0) | (SLOW_FLAG if slow.has(Vector2i(r, c)) else 0) | (POWER_FLAG if power.has(Vector2i(r, c)) else 0) | (BOMB_FLAG if bombs.has(Vector2i(r, c)) else 0) | (PAINT_FLAG if paints.has(Vector2i(r, c)) else 0)
 
 
 func _pop_cell(cell: Vector2i) -> void:
@@ -401,6 +430,7 @@ func _pop_cell(cell: Vector2i) -> void:
 	mega.erase(cell)
 	power.erase(cell)
 	bombs.erase(cell)
+	paints.erase(cell)
 	slow.erase(cell)
 	grid[cell.x][cell.y] = -1
 
@@ -432,6 +462,7 @@ func _drop_floating(extra: int) -> int:
 				mega.erase(Vector2i(r, c))
 				power.erase(Vector2i(r, c))
 				bombs.erase(Vector2i(r, c))
+				paints.erase(Vector2i(r, c))
 				slow.erase(Vector2i(r, c))
 				grid[r][c] = -1
 				gained += 20 + extra
@@ -457,6 +488,10 @@ func _descend() -> void:
 	for cell in mega:
 		moved[Vector2i(cell.x + 1, cell.y)] = true
 	mega = moved
+	var moved_paints := {}
+	for cell in paints:
+		moved_paints[Vector2i(cell.x + 1, cell.y)] = true
+	paints = moved_paints
 	var moved_bombs := {}
 	for cell in bombs:
 		moved_bombs[Vector2i(cell.x + 1, cell.y)] = bombs[cell]
@@ -504,6 +539,7 @@ func _draw_ball(pos: Vector2, value: int, radius: float = R, alpha: float = 1.0,
 	var is_slow := (value & SLOW_FLAG) != 0
 	var is_power := (value & POWER_FLAG) != 0
 	var is_bomb := (value & BOMB_FLAG) != 0
+	var is_paint := (value & PAINT_FLAG) != 0
 	if color == MEGA:
 		color = 0
 		is_mega = true
@@ -513,6 +549,9 @@ func _draw_ball(pos: Vector2, value: int, radius: float = R, alpha: float = 1.0,
 	elif color == POWER:
 		color = 1
 		is_power = true
+	elif color == PAINT:
+		color = 0
+		is_paint = true
 	elif color == BOMB:
 		color = 2
 		is_bomb = true
@@ -530,6 +569,12 @@ func _draw_ball(pos: Vector2, value: int, radius: float = R, alpha: float = 1.0,
 		var col: Color = COLORS[color]
 		col.a = alpha
 		draw_circle(pos, radius - 1.0, col)
+	if is_paint:
+		var pc := Color(0.9, 0.35, 0.95, alpha)
+		draw_arc(pos, radius - 3.0, 0.0, TAU, 32, pc, 4.0)
+		for d in [Vector2(-0.35, -0.2), Vector2(0.3, -0.35), Vector2(0.05, 0.4)]:
+			draw_circle(pos + d * radius, radius * 0.2, Color(1, 1, 1, alpha))
+		draw_circle(pos + Vector2(0.4, 0.25) * radius, radius * 0.12, pc)
 	if is_bomb:
 		draw_arc(pos, radius - 3.0, 0.0, TAU, 32, Color(0.05, 0.05, 0.08, alpha), 6.0)
 		draw_line(pos + Vector2(radius * 0.5, -radius * 0.75), pos + Vector2(radius * 0.85, -radius * 1.0), Color(0.8, 0.8, 0.8, alpha), 3.0)
@@ -661,10 +706,11 @@ func _draw_inventory(font: Font) -> void:
 		{"name": "Rainbow", "desc": "Matches the best color", "count": bag_specials.count(RAINBOW), "icon": RAINBOW},
 		{"name": "Mega", "desc": "+%d points per ball scored" % MEGA_BONUS, "count": bag_specials.count(MEGA), "icon": MEGA | MEGA_FLAG},
 		{"name": "Power", "desc": "A combo it pops in scores x%d" % POWER_MULT, "count": bag_specials.count(POWER), "icon": POWER | POWER_FLAG},
-		{"name": "Bomb", "desc": "Blows up neighbors (and chains) after %d shots" % BOMB_TURNS, "count": bag_specials.count(BOMB), "icon": BOMB | BOMB_FLAG},
+		{"name": "Bomb", "desc": "Explodes in %d shots, chains" % BOMB_TURNS, "count": bag_specials.count(BOMB), "icon": BOMB | BOMB_FLAG},
+		{"name": "Paint", "desc": "Repaints neighbors, chains", "count": bag_specials.count(PAINT), "icon": PAINT | PAINT_FLAG},
 		{"name": "Slow", "desc": "+1 shot before the roof drops", "count": bag_specials.count(SLOW), "icon": SLOW | SLOW_FLAG},
 	]
-	var y := 340.0
+	var y := 335.0
 	for row in rows:
 		var ic := Vector2(panel.position.x + 70.0, y)
 		if row.icon < 0:
@@ -676,8 +722,8 @@ func _draw_inventory(font: Font) -> void:
 		draw_string(font, Vector2(panel.position.x + 130.0, y + 26.0), row.desc, HORIZONTAL_ALIGNMENT_LEFT, 360, 20, Color("9aa3d6"))
 		draw_string(font, Vector2(panel.position.x, y - 4.0), "x %d" % row.count, HORIZONTAL_ALIGNMENT_RIGHT, panel.size.x - 30.0, 34, Color.WHITE)
 		draw_string(font, Vector2(panel.position.x, y + 26.0), "%d%%" % roundi(100.0 * row.count / total), HORIZONTAL_ALIGNMENT_RIGHT, panel.size.x - 30.0, 20, Color("9aa3d6"))
-		y += 82.0
-	draw_string(font, Vector2(panel.position.x, 830), "Next special at %d points" % next_special_at, HORIZONTAL_ALIGNMENT_CENTER, panel.size.x, 28, Color("c9d0f5"))
+		y += 72.0
+	draw_string(font, Vector2(panel.position.x, 838), "Next special at %d points" % next_special_at, HORIZONTAL_ALIGNMENT_CENTER, panel.size.x, 28, Color("c9d0f5"))
 	draw_rect(RESTART_BUTTON, Color("c0453f"))
 	draw_rect(RESTART_BUTTON, Color(1, 1, 1, 0.5), false, 3.0)
 	draw_string(font, Vector2(RESTART_BUTTON.position.x, RESTART_BUTTON.position.y + 52.0), "Restart", HORIZONTAL_ALIGNMENT_CENTER, RESTART_BUTTON.size.x, 40, Color.WHITE)
