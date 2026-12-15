@@ -50,6 +50,9 @@ var next_special_at := SPECIAL_EVERY
 var falling: Array = []       # {pos, vel, color}
 var popping: Array = []       # {pos, color, t}
 
+var menu_open := false
+const MENU_BUTTON := Rect2(16, 8, 72, 72)
+
 var pressing := false
 var press_start := Vector2.ZERO
 var dragged := false
@@ -129,7 +132,11 @@ func _neighbors(r: int, c: int) -> Array:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed:
+		if event.pressed and (menu_open or MENU_BUTTON.has_point(event.position)):
+			# the inventory button toggles the menu; any tap closes it when open
+			menu_open = not menu_open
+			pressing = false
+		elif event.pressed:
 			pressing = true
 			dragged = false
 			press_start = event.position
@@ -168,7 +175,7 @@ func _shoot() -> void:
 # ---------------------------------------------------------------- update
 
 func _process(delta: float) -> void:
-	if state == State.FLYING:
+	if state == State.FLYING and not menu_open:
 		_step_projectile(delta)
 	_update_effects(delta)
 	queue_redraw()
@@ -460,21 +467,14 @@ func _draw() -> void:
 	_draw_ball(Vector2(560, 1200), queue[2], 20.0)
 
 	var font := ThemeDB.fallback_font
-	var n_rainbow := bag_specials.count(RAINBOW)
-	var n_mega := bag_specials.count(MEGA)
-	_draw_ball(Vector2(70, 1070), RAINBOW, 28.0)
-	draw_string(font, Vector2(110, 1082), "x %d" % n_rainbow, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
-	_draw_ball(Vector2(70, 1135), MEGA | MEGA_FLAG, 28.0)
-	draw_string(font, Vector2(110, 1147), "x %d" % n_mega, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
-	_draw_ball(Vector2(70, 1200), SLOW | SLOW_FLAG, 28.0)
-	draw_string(font, Vector2(110, 1212), "x %d" % bag_specials.count(SLOW), HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
-	var total := BAG_NORMAL + bag_specials.size()
-	draw_string(font, Vector2(GRID_X, 1264), "Bag: %d normal + %d special (%d%%) - next special at %d" % [BAG_NORMAL, bag_specials.size(), 100 * bag_specials.size() / total, next_special_at], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color("9aa3d6"))
 	if bonus > 0:
-		draw_string(font, Vector2(260, 56), "Points +%d" % bonus, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1.0, 0.85, 0.2))
-	draw_string(font, Vector2(GRID_X, 56), "Score %d" % score, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, Color.WHITE)
-	draw_string(font, Vector2(440, 56), "Roof: %d" % maxi(_descend_interval() - shots, 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color("e8a0a0") if _descend_interval() - shots <= 1 else Color("9aa3d6"))
-	draw_string(font, Vector2(GRID_X, 56), "Level %d" % level, HORIZONTAL_ALIGNMENT_RIGHT, 16.0 * R, 36, Color("9aa3d6"))
+		draw_string(font, Vector2(300, 56), "Points +%d" % bonus, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(1.0, 0.85, 0.2))
+	draw_string(font, Vector2(104, 56), "Score %d" % score, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, Color.WHITE)
+	draw_string(font, Vector2(450, 56), "Roof: %d" % maxi(_descend_interval() - shots, 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color("e8a0a0") if _descend_interval() - shots <= 1 else Color("9aa3d6"))
+	draw_string(font, Vector2(GRID_X, 56), "Level %d" % level, HORIZONTAL_ALIGNMENT_RIGHT, 16.0 * R, 30, Color("9aa3d6"))
+	if menu_open:
+		_draw_inventory(font)
+	_draw_menu_button()
 	if state == State.OVER:
 		draw_rect(Rect2(0, 480, 720, 260), Color(0, 0, 0, 0.7))
 		draw_string(font, Vector2(0, 590), "Game Over", HORIZONTAL_ALIGNMENT_CENTER, 720, 80, Color.WHITE)
@@ -502,3 +502,46 @@ func _draw_aim() -> void:
 			break
 		if i % 2 == 0 and travelled > 70.0:
 			draw_circle(p, 4.0, col)
+
+
+func _draw_menu_button() -> void:
+	var c := MENU_BUTTON.get_center()
+	draw_circle(c, 32.0, Color("5b6390") if menu_open else Color("39406b"))
+	# drawstring pouch icon
+	var fg := Color("c9d0f5")
+	draw_circle(c + Vector2(0, 7), 17.0, fg)
+	draw_colored_polygon(PackedVector2Array([c + Vector2(-8, -12), c + Vector2(8, -12), c + Vector2(12, -2), c + Vector2(-12, -2)]), fg)
+	draw_circle(c + Vector2(-8, -13), 5.0, fg)
+	draw_circle(c + Vector2(8, -13), 5.0, fg)
+	draw_line(c + Vector2(-11, -4), c + Vector2(11, -4), Color("39406b"), 3.0)
+	draw_circle(c + Vector2(0, 8), 5.0, Color("39406b"))
+
+
+func _draw_inventory(font: Font) -> void:
+	draw_rect(Rect2(-200, -200, 1120, 1700), Color(0, 0, 0, 0.75))
+	var panel := Rect2(50, 200, 620, 700)
+	draw_rect(panel, Color("272c4d"))
+	draw_rect(panel, Color("5b6390"), false, 4.0)
+	draw_string(font, Vector2(panel.position.x, 270), "Bag", HORIZONTAL_ALIGNMENT_CENTER, panel.size.x, 48, Color.WHITE)
+
+	var total := BAG_NORMAL + bag_specials.size()
+	var rows := [
+		{"name": "Normal", "desc": "A random color", "count": BAG_NORMAL, "icon": -1},
+		{"name": "Rainbow", "desc": "Matches the best color", "count": bag_specials.count(RAINBOW), "icon": RAINBOW},
+		{"name": "Mega", "desc": "+%d points per ball scored" % MEGA_BONUS, "count": bag_specials.count(MEGA), "icon": MEGA | MEGA_FLAG},
+		{"name": "Slow", "desc": "+1 shot before the roof drops", "count": bag_specials.count(SLOW), "icon": SLOW | SLOW_FLAG},
+	]
+	var y := 370.0
+	for row in rows:
+		var ic := Vector2(panel.position.x + 70.0, y)
+		if row.icon < 0:
+			for i in 4:
+				draw_circle(ic + Vector2((i % 2) * 24.0 - 12.0, (i / 2) * 24.0 - 12.0), 12.0, COLORS[i])
+		else:
+			_draw_ball(ic, row.icon, 32.0)
+		draw_string(font, Vector2(panel.position.x + 130.0, y - 4.0), row.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 32, Color.WHITE)
+		draw_string(font, Vector2(panel.position.x + 130.0, y + 26.0), row.desc, HORIZONTAL_ALIGNMENT_LEFT, 360, 20, Color("9aa3d6"))
+		draw_string(font, Vector2(panel.position.x, y - 4.0), "x %d" % row.count, HORIZONTAL_ALIGNMENT_RIGHT, panel.size.x - 30.0, 34, Color.WHITE)
+		draw_string(font, Vector2(panel.position.x, y + 26.0), "%d%%" % roundi(100.0 * row.count / total), HORIZONTAL_ALIGNMENT_RIGHT, panel.size.x - 30.0, 20, Color("9aa3d6"))
+		y += 110.0
+	draw_string(font, Vector2(panel.position.x, 840), "Next special at %d points" % next_special_at, HORIZONTAL_ALIGNMENT_CENTER, panel.size.x, 28, Color("c9d0f5"))
