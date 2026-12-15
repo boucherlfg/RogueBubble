@@ -312,16 +312,24 @@ func _tick_bombs(skip: Vector2i) -> void:
 
 
 ## Destroys every ball next to the cell (and the cell's own ball if still there); returns the points they are worth.
+## Bombs caught in the blast explode too, which can chain through the board.
 func _blast(cell: Vector2i) -> int:
-	var targets := []
-	if grid[cell.x][cell.y] >= 0:
-		targets.append(cell)
-	for n in _neighbors(cell.x, cell.y):
-		if grid[n.x][n.y] >= 0:
-			targets.append(n)
-	for t in targets:
-		_pop_cell(t)
-	return targets.size() * (10 + bonus)
+	var pending := [cell]
+	var destroyed := 0
+	while not pending.is_empty():
+		var c: Vector2i = pending.pop_back()
+		var targets := []
+		if grid[c.x][c.y] >= 0:
+			targets.append(c)
+		for n in _neighbors(c.x, c.y):
+			if grid[n.x][n.y] >= 0:
+				targets.append(n)
+		for t in targets:
+			if t != c and bombs.has(t):
+				pending.append(t)
+			_pop_cell(t)
+		destroyed += targets.size()
+	return destroyed * (10 + bonus)
 
 
 ## A bomb whose countdown ran out: blast, then drop whatever lost its connection to the roof.
@@ -653,7 +661,7 @@ func _draw_inventory(font: Font) -> void:
 		{"name": "Rainbow", "desc": "Matches the best color", "count": bag_specials.count(RAINBOW), "icon": RAINBOW},
 		{"name": "Mega", "desc": "+%d points per ball scored" % MEGA_BONUS, "count": bag_specials.count(MEGA), "icon": MEGA | MEGA_FLAG},
 		{"name": "Power", "desc": "A combo it pops in scores x%d" % POWER_MULT, "count": bag_specials.count(POWER), "icon": POWER | POWER_FLAG},
-		{"name": "Bomb", "desc": "Blows up its neighbors after %d shots or when popped" % BOMB_TURNS, "count": bag_specials.count(BOMB), "icon": BOMB | BOMB_FLAG},
+		{"name": "Bomb", "desc": "Blows up neighbors (and chains) after %d shots" % BOMB_TURNS, "count": bag_specials.count(BOMB), "icon": BOMB | BOMB_FLAG},
 		{"name": "Slow", "desc": "+1 shot before the roof drops", "count": bag_specials.count(SLOW), "icon": SLOW | SLOW_FLAG},
 	]
 	var y := 340.0
