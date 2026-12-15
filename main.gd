@@ -22,6 +22,7 @@ const RAINBOW := 4              # special multicolor ball: becomes the color tha
 const MEGA := 5                 # special type: mega ball (kind only; on the board it is a normal color + flag)
 const MEGA_FLAG := 16           # flag bit on a queue/projectile value: this ball is a mega ball
 const MEGA_BONUS := 2           # extra points per ball scored, for each mega ball on the board (additive)
+const DESCEND_EVERY := 8         # shots between roof descents (the roof drops 2 rows)
 const BAG_NORMAL := 5           # normal balls in the bag at the start
 const SPECIAL_EVERY := 200      # points needed to add a special ball to the bag
 
@@ -38,6 +39,8 @@ var score := 0
 var level := 1
 var bag_specials: Array = []   # special balls in the bag (RAINBOW / MEGA), drawn with replacement
 var mega := {}                # Vector2i -> true for mega balls on the board
+var shots := 0                # shots since the last roof descent
+var shift_anim := 0.0         # px; grid draws this far up and eases back down after a descent
 var bonus := 0               # current extra points per ball (MEGA_BONUS * mega balls on board)
 var next_special_at := SPECIAL_EVERY
 var falling: Array = []       # {pos, vel, color}
@@ -62,6 +65,8 @@ func _new_game() -> void:
 
 
 func _new_level() -> void:
+	shots = 0
+	shift_anim = 0.0
 	mega.clear()
 	bonus = 0
 	grid.clear()
@@ -144,7 +149,7 @@ func _aim_at(p: Vector2) -> void:
 func _tap() -> void:
 	if state == State.OVER:
 		_new_game()
-	elif state == State.AIM:
+	elif state == State.AIM and shift_anim < 1.0:
 		_shoot()
 
 
@@ -232,6 +237,10 @@ func _land() -> void:
 	_check_special()
 	_advance_queue()
 	state = State.AIM
+	shots += 1
+	if shots >= DESCEND_EVERY:
+		shots = 0
+		_descend()
 
 
 func _best_color_for(cell: Vector2i) -> int:
@@ -315,12 +324,33 @@ func _drop_floating() -> void:
 				score += 20 + bonus
 
 
+## The roof drops two rows (two, so the staggered row layout stays aligned):
+## every ball moves down two rows and two fresh random rows appear at the top.
+func _descend() -> void:
+	for r in range(ROWS - 1, 1, -1):
+		grid[r] = grid[r - 2].duplicate()
+	for r in 2:
+		for c in _cols(r):
+			grid[r][c] = randi() % COLORS.size()
+	var moved := {}
+	for cell in mega:
+		moved[Vector2i(cell.x + 2, cell.y)] = true
+	mega = moved
+	shift_anim = 2.0 * DY
+	for r in range(LOSE_ROW, ROWS):
+		for c in _cols(r):
+			if grid[r][c] >= 0:
+				state = State.OVER
+				return
+
+
 func _advance_queue() -> void:
 	queue.pop_front()
 	queue.append(_draw_next_ball())
 
 
 func _update_effects(delta: float) -> void:
+	shift_anim = maxf(shift_anim - delta * 500.0, 0.0)
 	for f in falling:
 		f.vel.y += 2600.0 * delta
 		f.pos += f.vel * delta
@@ -377,7 +407,7 @@ func _draw() -> void:
 	for r in ROWS:
 		for c in _cols(r):
 			if grid[r][c] >= 0:
-				_draw_ball(_cell_pos(r, c), _board_value(r, c))
+				_draw_ball(_cell_pos(r, c) - Vector2(0, shift_anim), _board_value(r, c))
 
 	for p in popping:
 		_draw_ball(p.pos, p.color, R * (1.0 + p.t * 0.5), 1.0 - p.t)
@@ -413,6 +443,7 @@ func _draw() -> void:
 	if bonus > 0:
 		draw_string(font, Vector2(260, 56), "Points +%d" % bonus, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1.0, 0.85, 0.2))
 	draw_string(font, Vector2(GRID_X, 56), "Score %d" % score, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, Color.WHITE)
+	draw_string(font, Vector2(440, 56), "Roof: %d" % (DESCEND_EVERY - shots), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color("e8a0a0") if DESCEND_EVERY - shots == 1 else Color("9aa3d6"))
 	draw_string(font, Vector2(GRID_X, 56), "Level %d" % level, HORIZONTAL_ALIGNMENT_RIGHT, 16.0 * R, 36, Color("9aa3d6"))
 	if state == State.OVER:
 		draw_rect(Rect2(0, 480, 720, 260), Color(0, 0, 0, 0.7))
