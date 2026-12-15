@@ -41,6 +41,7 @@ var proj_color := 0
 var score := 0
 var level := 1
 var bag_specials: Array = []   # special balls in the bag (RAINBOW / MEGA), drawn with replacement
+var slow := {}                # Vector2i -> true for slow balls on the board (each adds 1 shot before the roof drops)
 var mega := {}                # Vector2i -> true for mega balls on the board
 var shots := 0                # shots since the last roof descent
 var shift_anim := 0.0         # px; grid draws this far up and eases back down after a descent
@@ -71,6 +72,7 @@ func _new_level() -> void:
 	shots = 0
 	shift_anim = 0.0
 	mega.clear()
+	slow.clear()
 	bonus = 0
 	grid.clear()
 	for r in ROWS:
@@ -213,13 +215,13 @@ func _land() -> void:
 	var is_mega := (proj_color & MEGA_FLAG) != 0
 	var is_slow := (proj_color & SLOW_FLAG) != 0
 	proj_color &= COLOR_MASK
-	if is_slow:
-		shots -= 1  # slow ball: roof counter goes up by one (cancels this shot)
 	if proj_color == RAINBOW:
 		proj_color = _best_color_for(best)
 	grid[best.x][best.y] = proj_color
 	if is_mega:
 		mega[best] = true
+	if is_slow:
+		slow[best] = true
 	bonus = MEGA_BONUS * mega.size()
 
 	var group := _same_color_group(best)
@@ -244,7 +246,7 @@ func _land() -> void:
 	_advance_queue()
 	state = State.AIM
 	shots += 1
-	if shots >= DESCEND_EVERY:
+	if shots >= _descend_interval():
 		shots = 0
 		_descend()
 
@@ -295,12 +297,13 @@ func _same_color_group(start: Vector2i) -> Array:
 
 ## Color value for drawing a board ball (includes the mega flag).
 func _board_value(r: int, c: int) -> int:
-	return grid[r][c] | (MEGA_FLAG if mega.has(Vector2i(r, c)) else 0)
+	return grid[r][c] | (MEGA_FLAG if mega.has(Vector2i(r, c)) else 0) | (SLOW_FLAG if slow.has(Vector2i(r, c)) else 0)
 
 
 func _pop_cell(cell: Vector2i) -> void:
 	popping.append({"pos": _cell_pos(cell.x, cell.y), "color": _board_value(cell.x, cell.y), "t": 0.0})
 	mega.erase(cell)
+	slow.erase(cell)
 	grid[cell.x][cell.y] = -1
 
 
@@ -327,12 +330,17 @@ func _drop_floating() -> void:
 					"color": _board_value(r, c),
 				})
 				mega.erase(Vector2i(r, c))
+				slow.erase(Vector2i(r, c))
 				grid[r][c] = -1
 				score += 20 + bonus
 
 
 ## The roof drops two rows (two, so the staggered row layout stays aligned):
 ## every ball moves down two rows and two fresh random rows appear at the top.
+func _descend_interval() -> int:
+	return DESCEND_EVERY + slow.size()
+
+
 func _descend() -> void:
 	for r in range(ROWS - 1, 1, -1):
 		grid[r] = grid[r - 2].duplicate()
@@ -343,6 +351,10 @@ func _descend() -> void:
 	for cell in mega:
 		moved[Vector2i(cell.x + 2, cell.y)] = true
 	mega = moved
+	var moved_slow := {}
+	for cell in slow:
+		moved_slow[Vector2i(cell.x + 2, cell.y)] = true
+	slow = moved_slow
 	shift_anim = 2.0 * DY
 	for r in range(LOSE_ROW, ROWS):
 		for c in _cols(r):
@@ -461,7 +473,7 @@ func _draw() -> void:
 	if bonus > 0:
 		draw_string(font, Vector2(260, 56), "Points +%d" % bonus, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1.0, 0.85, 0.2))
 	draw_string(font, Vector2(GRID_X, 56), "Score %d" % score, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, Color.WHITE)
-	draw_string(font, Vector2(440, 56), "Roof: %d" % (DESCEND_EVERY - shots), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color("e8a0a0") if DESCEND_EVERY - shots == 1 else Color("9aa3d6"))
+	draw_string(font, Vector2(440, 56), "Roof: %d" % maxi(_descend_interval() - shots, 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color("e8a0a0") if _descend_interval() - shots <= 1 else Color("9aa3d6"))
 	draw_string(font, Vector2(GRID_X, 56), "Level %d" % level, HORIZONTAL_ALIGNMENT_RIGHT, 16.0 * R, 36, Color("9aa3d6"))
 	if state == State.OVER:
 		draw_rect(Rect2(0, 480, 720, 260), Color(0, 0, 0, 0.7))
