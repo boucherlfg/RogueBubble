@@ -25,7 +25,7 @@ const SLOW_FLAG := 32           # flag bit on a queue/projectile value: this bal
 const COLOR_MASK := 15          # low bits of a value hold the color / kind
 const MEGA_FLAG := 16           # flag bit on a queue/projectile value: this ball is a mega ball
 const MEGA_BONUS := 2           # extra points per ball scored, for each mega ball on the board (additive)
-const DESCEND_EVERY := 8         # shots between roof descents (the roof drops 2 rows)
+const DESCEND_EVERY := 8         # shots between roof descents (the roof drops 1 row)
 const BAG_NORMAL := 5           # normal balls in the bag at the start
 const SPECIAL_EVERY := 200      # points needed to add a special ball to the bag
 
@@ -43,6 +43,7 @@ var level := 1
 var bag_specials: Array = []   # special balls in the bag (RAINBOW / MEGA), drawn with replacement
 var slow := {}                # Vector2i -> true for slow balls on the board (each adds 1 shot before the roof drops)
 var mega := {}                # Vector2i -> true for mega balls on the board
+var stagger := 0              # flips on every roof descent so rows can shift by one and stay alternating
 var shots := 0                # shots since the last roof descent
 var shift_anim := 0.0         # px; grid draws this far up and eases back down after a descent
 var bonus := 0               # current extra points per ball (MEGA_BONUS * mega balls on board)
@@ -51,7 +52,8 @@ var falling: Array = []       # {pos, vel, color}
 var popping: Array = []       # {pos, color, t}
 
 var menu_open := false
-const MENU_BUTTON := Rect2(16, 8, 72, 72)
+const MENU_BUTTON := Rect2(8, 0, 96, 96)
+const RESTART_BUTTON := Rect2(210, 860, 300, 76)
 
 var pressing := false
 var press_start := Vector2.ZERO
@@ -72,6 +74,7 @@ func _new_game() -> void:
 
 
 func _new_level() -> void:
+	stagger = 0
 	shots = 0
 	shift_anim = 0.0
 	mega.clear()
@@ -93,11 +96,11 @@ func _new_level() -> void:
 
 
 func _cols(r: int) -> int:
-	return 8 if r % 2 == 0 else 7
+	return 8 if (r + stagger) % 2 == 0 else 7
 
 
 func _cell_pos(r: int, c: int) -> Vector2:
-	return Vector2(GRID_X + R + c * 2.0 * R + (r % 2) * R, ROOF_Y + R + r * DY)
+	return Vector2(GRID_X + R + c * 2.0 * R + ((r + stagger) % 2) * R, ROOF_Y + R + r * DY)
 
 
 func _present_colors() -> Array:
@@ -116,7 +119,7 @@ func _random_color() -> int:
 func _neighbors(r: int, c: int) -> Array:
 	var out := []
 	var offs: Array
-	if r % 2 == 0:
+	if (r + stagger) % 2 == 0:
 		offs = [[0, -1], [0, 1], [-1, -1], [-1, 0], [1, -1], [1, 0]]
 	else:
 		offs = [[0, -1], [0, 1], [-1, 0], [-1, 1], [1, 0], [1, 1]]
@@ -133,8 +136,12 @@ func _neighbors(r: int, c: int) -> Array:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed and (menu_open or MENU_BUTTON.has_point(event.position)):
-			# the inventory button toggles the menu; any tap closes it when open
-			menu_open = not menu_open
+			# the menu button toggles the menu; when open, the restart button restarts, any other tap closes it
+			if menu_open and RESTART_BUTTON.has_point(event.position):
+				_new_game()
+				menu_open = false
+			else:
+				menu_open = not menu_open
 			pressing = false
 		elif event.pressed:
 			pressing = true
@@ -342,27 +349,30 @@ func _drop_floating() -> void:
 				score += 20 + bonus
 
 
-## The roof drops two rows (two, so the staggered row layout stays aligned):
-## every ball moves down two rows and two fresh random rows appear at the top.
+## The roof drops one row: every ball moves down one row and a fresh random row appears
+## at the top. The stagger parity flips so the alternating layout stays consistent.
 func _descend_interval() -> int:
 	return DESCEND_EVERY + slow.size()
 
 
 func _descend() -> void:
-	for r in range(ROWS - 1, 1, -1):
-		grid[r] = grid[r - 2].duplicate()
-	for r in 2:
-		for c in _cols(r):
-			grid[r][c] = randi() % COLORS.size()
+	stagger = 1 - stagger
+	for r in range(ROWS - 1, 0, -1):
+		grid[r] = grid[r - 1].duplicate()
+	var top := []
+	top.resize(_cols(0))
+	for c in top.size():
+		top[c] = randi() % COLORS.size()
+	grid[0] = top
 	var moved := {}
 	for cell in mega:
-		moved[Vector2i(cell.x + 2, cell.y)] = true
+		moved[Vector2i(cell.x + 1, cell.y)] = true
 	mega = moved
 	var moved_slow := {}
 	for cell in slow:
-		moved_slow[Vector2i(cell.x + 2, cell.y)] = true
+		moved_slow[Vector2i(cell.x + 1, cell.y)] = true
 	slow = moved_slow
-	shift_anim = 2.0 * DY
+	shift_anim = DY
 	for r in range(LOSE_ROW, ROWS):
 		for c in _cols(r):
 			if grid[r][c] >= 0:
@@ -468,9 +478,9 @@ func _draw() -> void:
 
 	var font := ThemeDB.fallback_font
 	if bonus > 0:
-		draw_string(font, Vector2(300, 56), "Points +%d" % bonus, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(1.0, 0.85, 0.2))
-	draw_string(font, Vector2(104, 56), "Score %d" % score, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, Color.WHITE)
-	draw_string(font, Vector2(450, 56), "Roof: %d" % maxi(_descend_interval() - shots, 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color("e8a0a0") if _descend_interval() - shots <= 1 else Color("9aa3d6"))
+		draw_string(font, Vector2(320, 56), "Points +%d" % bonus, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0, 0.85, 0.2))
+	draw_string(font, Vector2(120, 56), "Score %d" % score, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
+	draw_string(font, Vector2(470, 56), "Roof: %d" % maxi(_descend_interval() - shots, 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color("e8a0a0") if _descend_interval() - shots <= 1 else Color("9aa3d6"))
 	draw_string(font, Vector2(GRID_X, 56), "Level %d" % level, HORIZONTAL_ALIGNMENT_RIGHT, 16.0 * R, 30, Color("9aa3d6"))
 	if menu_open:
 		_draw_inventory(font)
@@ -506,20 +516,15 @@ func _draw_aim() -> void:
 
 func _draw_menu_button() -> void:
 	var c := MENU_BUTTON.get_center()
-	draw_circle(c, 32.0, Color("5b6390") if menu_open else Color("39406b"))
-	# drawstring pouch icon
-	var fg := Color("c9d0f5")
-	draw_circle(c + Vector2(0, 7), 17.0, fg)
-	draw_colored_polygon(PackedVector2Array([c + Vector2(-8, -12), c + Vector2(8, -12), c + Vector2(12, -2), c + Vector2(-12, -2)]), fg)
-	draw_circle(c + Vector2(-8, -13), 5.0, fg)
-	draw_circle(c + Vector2(8, -13), 5.0, fg)
-	draw_line(c + Vector2(-11, -4), c + Vector2(11, -4), Color("39406b"), 3.0)
-	draw_circle(c + Vector2(0, 8), 5.0, Color("39406b"))
+	draw_circle(c, 44.0, Color("5b6390") if menu_open else Color("39406b"))
+	# hamburger icon: three bars
+	for i in 3:
+		draw_rect(Rect2(c + Vector2(-24, -22 + i * 18), Vector2(48, 9)), Color("c9d0f5"))
 
 
 func _draw_inventory(font: Font) -> void:
 	draw_rect(Rect2(-200, -200, 1120, 1700), Color(0, 0, 0, 0.75))
-	var panel := Rect2(50, 200, 620, 700)
+	var panel := Rect2(50, 200, 620, 760)
 	draw_rect(panel, Color("272c4d"))
 	draw_rect(panel, Color("5b6390"), false, 4.0)
 	draw_string(font, Vector2(panel.position.x, 270), "Bag", HORIZONTAL_ALIGNMENT_CENTER, panel.size.x, 48, Color.WHITE)
@@ -544,4 +549,7 @@ func _draw_inventory(font: Font) -> void:
 		draw_string(font, Vector2(panel.position.x, y - 4.0), "x %d" % row.count, HORIZONTAL_ALIGNMENT_RIGHT, panel.size.x - 30.0, 34, Color.WHITE)
 		draw_string(font, Vector2(panel.position.x, y + 26.0), "%d%%" % roundi(100.0 * row.count / total), HORIZONTAL_ALIGNMENT_RIGHT, panel.size.x - 30.0, 20, Color("9aa3d6"))
 		y += 110.0
-	draw_string(font, Vector2(panel.position.x, 840), "Next special at %d points" % next_special_at, HORIZONTAL_ALIGNMENT_CENTER, panel.size.x, 28, Color("c9d0f5"))
+	draw_string(font, Vector2(panel.position.x, 810), "Next special at %d points" % next_special_at, HORIZONTAL_ALIGNMENT_CENTER, panel.size.x, 28, Color("c9d0f5"))
+	draw_rect(RESTART_BUTTON, Color("c0453f"))
+	draw_rect(RESTART_BUTTON, Color(1, 1, 1, 0.5), false, 3.0)
+	draw_string(font, Vector2(RESTART_BUTTON.position.x, RESTART_BUTTON.position.y + 52.0), "Restart", HORIZONTAL_ALIGNMENT_CENTER, RESTART_BUTTON.size.x, 40, Color.WHITE)
