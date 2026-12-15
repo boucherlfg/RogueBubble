@@ -20,6 +20,9 @@ const COLORS := [
 
 const RAINBOW := 4              # special multicolor ball: becomes the color that makes the biggest group
 const MEGA := 5                 # special type: mega ball (kind only; on the board it is a normal color + flag)
+const SLOW := 6                 # special type: slow ball (kind only; on the board it is a normal color + flag)
+const SLOW_FLAG := 32           # flag bit on a queue/projectile value: this ball is a slow ball
+const COLOR_MASK := 15          # low bits of a value hold the color / kind
 const MEGA_FLAG := 16           # flag bit on a queue/projectile value: this ball is a mega ball
 const MEGA_BONUS := 2           # extra points per ball scored, for each mega ball on the board (additive)
 const DESCEND_EVERY := 8         # shots between roof descents (the roof drops 2 rows)
@@ -208,7 +211,10 @@ func _land() -> void:
 					best_d = d
 					best = Vector2i(r, c)
 	var is_mega := (proj_color & MEGA_FLAG) != 0
-	proj_color &= MEGA_FLAG - 1
+	var is_slow := (proj_color & SLOW_FLAG) != 0
+	proj_color &= COLOR_MASK
+	if is_slow:
+		shots -= 1  # slow ball: roof counter goes up by one (cancels this shot)
 	if proj_color == RAINBOW:
 		proj_color = _best_color_for(best)
 	grid[best.x][best.y] = proj_color
@@ -258,16 +264,17 @@ func _best_color_for(cell: Vector2i) -> int:
 
 func _check_special() -> void:
 	while score >= next_special_at:
-		bag_specials.append(RAINBOW if randf() < 0.5 else MEGA)
+		bag_specials.append([RAINBOW, MEGA, SLOW][randi() % 3])
 		next_special_at += SPECIAL_EVERY
 
 
 ## Draw from the bag with replacement: each ball in the bag is equally likely.
 func _draw_next_ball() -> int:
 	if randi() % (BAG_NORMAL + bag_specials.size()) < bag_specials.size():
-		if bag_specials[randi() % bag_specials.size()] == RAINBOW:
+		var kind: int = bag_specials[randi() % bag_specials.size()]
+		if kind == RAINBOW:
 			return RAINBOW
-		return _random_color() | MEGA_FLAG
+		return _random_color() | (MEGA_FLAG if kind == MEGA else SLOW_FLAG)
 	return _random_color()
 
 
@@ -364,10 +371,14 @@ func _update_effects(delta: float) -> void:
 
 func _draw_ball(pos: Vector2, value: int, radius: float = R, alpha: float = 1.0) -> void:
 	var is_mega := (value & MEGA_FLAG) != 0
-	var color := value & (MEGA_FLAG - 1)
+	var color := value & COLOR_MASK
+	var is_slow := (value & SLOW_FLAG) != 0
 	if color == MEGA:
 		color = 0
 		is_mega = true
+	elif color == SLOW:
+		color = 3
+		is_slow = true
 	if color == RAINBOW:
 		for i in 4:
 			var pts := PackedVector2Array([pos])
@@ -381,6 +392,11 @@ func _draw_ball(pos: Vector2, value: int, radius: float = R, alpha: float = 1.0)
 		var col: Color = COLORS[color]
 		col.a = alpha
 		draw_circle(pos, radius - 1.0, col)
+	if is_slow:
+		var ice := Color(0.7, 0.95, 1.0, alpha)
+		draw_arc(pos, radius - 3.0, 0.0, TAU, 32, ice, 4.0)
+		draw_line(pos, pos + Vector2(0, -radius * 0.5), Color(1, 1, 1, alpha), 3.0)
+		draw_line(pos, pos + Vector2(radius * 0.35, 0), Color(1, 1, 1, alpha), 3.0)
 	if is_mega:
 		var gold := Color(1.0, 0.85, 0.2, alpha)
 		draw_arc(pos, radius - 3.0, 0.0, TAU, 32, gold, 4.0)
@@ -434,10 +450,12 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var n_rainbow := bag_specials.count(RAINBOW)
 	var n_mega := bag_specials.count(MEGA)
-	_draw_ball(Vector2(70, 1140), RAINBOW, 28.0)
-	draw_string(font, Vector2(110, 1152), "x %d" % n_rainbow, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
-	_draw_ball(Vector2(70, 1210), MEGA | MEGA_FLAG, 28.0)
-	draw_string(font, Vector2(110, 1222), "x %d" % n_mega, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
+	_draw_ball(Vector2(70, 1070), RAINBOW, 28.0)
+	draw_string(font, Vector2(110, 1082), "x %d" % n_rainbow, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
+	_draw_ball(Vector2(70, 1135), MEGA | MEGA_FLAG, 28.0)
+	draw_string(font, Vector2(110, 1147), "x %d" % n_mega, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
+	_draw_ball(Vector2(70, 1200), SLOW | SLOW_FLAG, 28.0)
+	draw_string(font, Vector2(110, 1212), "x %d" % bag_specials.count(SLOW), HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
 	var total := BAG_NORMAL + bag_specials.size()
 	draw_string(font, Vector2(GRID_X, 1264), "Bag: %d normal + %d special (%d%%) - next special at %d" % [BAG_NORMAL, bag_specials.size(), 100 * bag_specials.size() / total, next_special_at], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color("9aa3d6"))
 	if bonus > 0:
@@ -456,7 +474,7 @@ func _draw_aim() -> void:
 	var d := Vector2(sin(angle), -cos(angle))
 	var left := GRID_X + R
 	var right := GRID_X + 16.0 * R - R
-	var col: Color = Color.WHITE if (queue[0] & (MEGA_FLAG - 1)) == RAINBOW else COLORS[queue[0] & (MEGA_FLAG - 1)]
+	var col: Color = Color.WHITE if (queue[0] & COLOR_MASK) == RAINBOW else COLORS[queue[0] & COLOR_MASK]
 	col.a = 0.6
 	var travelled := 0.0
 	for i in 160:
