@@ -16,3 +16,8 @@ Godot 4.3 project, exported for web and deployed to GitHub Pages by `.github/wor
 
 - `project.godot`, `main.tscn`, `main.gd` — base project
 - `export_presets.cfg` — "Web" export preset (output `build/web/index.html`)
+
+## Local check before pushing
+
+A green pipeline does not mean the game runs (script errors only show at runtime). Before pushing, run
+`godot --headless --import` (Godot 4.3 from github.com/godotengine/godot/releases) and make sure it prints no SCRIPT ERROR.

@@ -338,7 +338,7 @@ func _draw_aim() -> void:
 	var d := Vector2(sin(angle), -cos(angle))
 	var left := GRID_X + R
 	var right := GRID_X + 16.0 * R - R
-	var col := COLORS[queue[0]]
+	var col: Color = COLORS[queue[0]]
 	col.a = 0.6
 	var travelled := 0.0
 	for i in 160:
