@@ -21,7 +21,7 @@ const COLORS := [
 const RAINBOW := 4              # special multicolor ball: becomes the color that makes the biggest group
 const MEGA := 5                 # special type: mega ball (kind only; on the board it is a normal color + flag)
 const MEGA_FLAG := 16           # flag bit on a queue/projectile value: this ball is a mega ball
-const MEGA_BONUS := 0.5         # extra point multiplier per mega ball on the board
+const MEGA_BONUS := 2           # extra points per ball scored, for each mega ball on the board (additive)
 const BAG_NORMAL := 5           # normal balls in the bag at the start
 const SPECIAL_EVERY := 200      # points needed to add a special ball to the bag
 
@@ -38,7 +38,7 @@ var score := 0
 var level := 1
 var bag_specials: Array = []   # special balls in the bag (RAINBOW / MEGA), drawn with replacement
 var mega := {}                # Vector2i -> true for mega balls on the board
-var mult := 1.0               # current point multiplier
+var bonus := 0               # current extra points per ball (MEGA_BONUS * mega balls on board)
 var next_special_at := SPECIAL_EVERY
 var falling: Array = []       # {pos, vel, color}
 var popping: Array = []       # {pos, color, t}
@@ -63,7 +63,7 @@ func _new_game() -> void:
 
 func _new_level() -> void:
 	mega.clear()
-	mult = 1.0
+	bonus = 0
 	grid.clear()
 	for r in ROWS:
 		var row := []
@@ -212,13 +212,13 @@ func _land() -> void:
 	grid[best.x][best.y] = proj_color
 	if is_mega:
 		mega[best] = true
-	mult = 1.0 + MEGA_BONUS * mega.size()
+	bonus = MEGA_BONUS * mega.size()
 
 	var group := _same_color_group(best)
 	if group.size() >= 3:
 		for cell in group:
 			_pop_cell(cell)
-		score += int(group.size() * 10 * mult)
+		score += group.size() * (10 + bonus)
 		_drop_floating()
 	elif best.x >= LOSE_ROW:
 		state = State.OVER
@@ -226,12 +226,12 @@ func _land() -> void:
 
 	if _present_colors().is_empty():
 		level += 1
-		score += int(100 * mult)
+		score += 100 + bonus
 		_check_special()
 		_new_level()
 		return
 
-	mult = 1.0 + MEGA_BONUS * mega.size()
+	bonus = MEGA_BONUS * mega.size()
 	_check_special()
 	_advance_queue()
 	state = State.AIM
@@ -315,7 +315,7 @@ func _drop_floating() -> void:
 				})
 				mega.erase(Vector2i(r, c))
 				grid[r][c] = -1
-				score += int(20 * mult)
+				score += 20 + bonus
 
 
 func _advance_queue() -> void:
@@ -418,8 +418,8 @@ func _draw() -> void:
 	draw_string(font, Vector2(110, 1222), "x %d" % n_mega, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
 	var total := BAG_NORMAL + bag_specials.size()
 	draw_string(font, Vector2(GRID_X, 1264), "Bag: %d normal + %d special (%d%%) - next special at %d" % [BAG_NORMAL, bag_specials.size(), 100 * bag_specials.size() / total, next_special_at], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color("9aa3d6"))
-	if mult > 1.0:
-		draw_string(font, Vector2(260, 56), "Points x%.1f" % mult, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1.0, 0.85, 0.2))
+	if bonus > 0:
+		draw_string(font, Vector2(260, 56), "Points +%d" % bonus, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1.0, 0.85, 0.2))
 	draw_string(font, Vector2(GRID_X, 56), "Score %d" % score, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, Color.WHITE)
 	draw_string(font, Vector2(GRID_X, 56), "Level %d" % level, HORIZONTAL_ALIGNMENT_RIGHT, 16.0 * R, 36, Color("9aa3d6"))
 	if state == State.OVER:
