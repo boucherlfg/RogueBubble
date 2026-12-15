@@ -97,10 +97,7 @@ func _present_colors() -> Array:
 
 
 func _random_color() -> int:
-	var present := _present_colors()
-	if present.is_empty():
-		return randi() % COLORS.size()
-	return present[randi() % present.size()]
+	return randi() % COLORS.size()
 
 
 func _neighbors(r: int, c: int) -> Array:
@@ -321,11 +318,6 @@ func _drop_floating() -> void:
 func _advance_queue() -> void:
 	queue.pop_front()
 	queue.append(_draw_next_ball())
-	var present := _present_colors()
-	for i in queue.size():
-		var base: int = queue[i] & (MEGA_FLAG - 1)
-		if base != RAINBOW and not present.has(base):
-			queue[i] = _random_color() | (queue[i] & MEGA_FLAG)
 
 
 func _update_effects(delta: float) -> void:
