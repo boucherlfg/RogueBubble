@@ -262,9 +262,17 @@ func _land() -> void:
 		for cell in group:
 			if power.has(cell):
 				combo = POWER_MULT  # a power ball in the group: the whole combo scores more
+		var blasts := []
+		for cell in group:
+			if bombs.has(cell):
+				blasts.append(cell)  # a bomb popped by a combo explodes too
 		for cell in group:
 			_pop_cell(cell)
 		var gained := group.size() * (10 + bonus)
+		for cell in blasts:
+			var blast := _blast(cell)
+			gained += blast
+			popups.append({"pos": _cell_pos(cell.x, cell.y), "text": "BOOM +%d" % blast, "t": 0.0})
 		gained += _drop_floating(bonus)
 		gained *= combo
 		score += gained
@@ -303,16 +311,22 @@ func _tick_bombs(skip: Vector2i) -> void:
 			_explode(cell)
 
 
-## Destroys the bomb and every ball adjacent to it, then drops whatever lost its connection to the roof.
-func _explode(cell: Vector2i) -> void:
-	var targets := [cell]
+## Destroys every ball next to the cell (and the cell's own ball if still there); returns the points they are worth.
+func _blast(cell: Vector2i) -> int:
+	var targets := []
+	if grid[cell.x][cell.y] >= 0:
+		targets.append(cell)
 	for n in _neighbors(cell.x, cell.y):
 		if grid[n.x][n.y] >= 0:
 			targets.append(n)
-	var gained := 0
 	for t in targets:
 		_pop_cell(t)
-		gained += 10 + bonus
+	return targets.size() * (10 + bonus)
+
+
+## A bomb whose countdown ran out: blast, then drop whatever lost its connection to the roof.
+func _explode(cell: Vector2i) -> void:
+	var gained := _blast(cell)
 	gained += _drop_floating(bonus)
 	score += gained
 	popups.append({"pos": _cell_pos(cell.x, cell.y), "text": "BOOM +%d" % gained, "t": 0.0})
@@ -639,7 +653,7 @@ func _draw_inventory(font: Font) -> void:
 		{"name": "Rainbow", "desc": "Matches the best color", "count": bag_specials.count(RAINBOW), "icon": RAINBOW},
 		{"name": "Mega", "desc": "+%d points per ball scored" % MEGA_BONUS, "count": bag_specials.count(MEGA), "icon": MEGA | MEGA_FLAG},
 		{"name": "Power", "desc": "A combo it pops in scores x%d" % POWER_MULT, "count": bag_specials.count(POWER), "icon": POWER | POWER_FLAG},
-		{"name": "Bomb", "desc": "Blows up its neighbors after %d shots" % BOMB_TURNS, "count": bag_specials.count(BOMB), "icon": BOMB | BOMB_FLAG},
+		{"name": "Bomb", "desc": "Blows up its neighbors after %d shots or when popped" % BOMB_TURNS, "count": bag_specials.count(BOMB), "icon": BOMB | BOMB_FLAG},
 		{"name": "Slow", "desc": "+1 shot before the roof drops", "count": bag_specials.count(SLOW), "icon": SLOW | SLOW_FLAG},
 	]
 	var y := 340.0
