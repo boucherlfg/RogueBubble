@@ -19,6 +19,9 @@ const COLORS := [
 ]
 
 const RAINBOW := 4              # special multicolor ball: becomes the color that makes the biggest group
+const MEGA := 5                 # special type: mega ball (kind only; on the board it is a normal color + flag)
+const MEGA_FLAG := 16           # flag bit on a queue/projectile value: this ball is a mega ball
+const MEGA_BONUS := 0.5         # extra point multiplier per mega ball on the board
 const BAG_NORMAL := 5           # normal balls in the bag at the start
 const SPECIAL_EVERY := 200      # points needed to add a special ball to the bag
 
@@ -33,7 +36,9 @@ var proj_dir := Vector2.UP
 var proj_color := 0
 var score := 0
 var level := 1
-var specials := 0             # special balls in the bag (drawn with replacement)
+var bag_specials: Array = []   # special balls in the bag (RAINBOW / MEGA), drawn with replacement
+var mega := {}                # Vector2i -> true for mega balls on the board
+var mult := 1.0               # current point multiplier
 var next_special_at := SPECIAL_EVERY
 var falling: Array = []       # {pos, vel, color}
 var popping: Array = []       # {pos, color, t}
@@ -51,12 +56,14 @@ func _ready() -> void:
 func _new_game() -> void:
 	score = 0
 	level = 1
-	specials = 0
+	bag_specials.clear()
 	next_special_at = SPECIAL_EVERY
 	_new_level()
 
 
 func _new_level() -> void:
+	mega.clear()
+	mult = 1.0
 	grid.clear()
 	for r in ROWS:
 		var row := []
@@ -198,15 +205,20 @@ func _land() -> void:
 				if d < best_d:
 					best_d = d
 					best = Vector2i(r, c)
+	var is_mega := (proj_color & MEGA_FLAG) != 0
+	proj_color &= MEGA_FLAG - 1
 	if proj_color == RAINBOW:
 		proj_color = _best_color_for(best)
 	grid[best.x][best.y] = proj_color
+	if is_mega:
+		mega[best] = true
+	mult = 1.0 + MEGA_BONUS * mega.size()
 
 	var group := _same_color_group(best)
 	if group.size() >= 3:
 		for cell in group:
 			_pop_cell(cell)
-		score += group.size() * 10
+		score += int(group.size() * 10 * mult)
 		_drop_floating()
 	elif best.x >= LOSE_ROW:
 		state = State.OVER
@@ -214,11 +226,12 @@ func _land() -> void:
 
 	if _present_colors().is_empty():
 		level += 1
-		score += 100
+		score += int(100 * mult)
 		_check_special()
 		_new_level()
 		return
 
+	mult = 1.0 + MEGA_BONUS * mega.size()
 	_check_special()
 	_advance_queue()
 	state = State.AIM
@@ -239,14 +252,16 @@ func _best_color_for(cell: Vector2i) -> int:
 
 func _check_special() -> void:
 	while score >= next_special_at:
-		specials += 1
+		bag_specials.append(RAINBOW if randf() < 0.5 else MEGA)
 		next_special_at += SPECIAL_EVERY
 
 
 ## Draw from the bag with replacement: each ball in the bag is equally likely.
 func _draw_next_ball() -> int:
-	if randi() % (BAG_NORMAL + specials) < specials:
-		return RAINBOW
+	if randi() % (BAG_NORMAL + bag_specials.size()) < bag_specials.size():
+		if bag_specials[randi() % bag_specials.size()] == RAINBOW:
+			return RAINBOW
+		return _random_color() | MEGA_FLAG
 	return _random_color()
 
 
@@ -265,8 +280,14 @@ func _same_color_group(start: Vector2i) -> Array:
 	return out
 
 
+## Color value for drawing a board ball (includes the mega flag).
+func _board_value(r: int, c: int) -> int:
+	return grid[r][c] | (MEGA_FLAG if mega.has(Vector2i(r, c)) else 0)
+
+
 func _pop_cell(cell: Vector2i) -> void:
-	popping.append({"pos": _cell_pos(cell.x, cell.y), "color": grid[cell.x][cell.y], "t": 0.0})
+	popping.append({"pos": _cell_pos(cell.x, cell.y), "color": _board_value(cell.x, cell.y), "t": 0.0})
+	mega.erase(cell)
 	grid[cell.x][cell.y] = -1
 
 
@@ -290,10 +311,11 @@ func _drop_floating() -> void:
 				falling.append({
 					"pos": _cell_pos(r, c),
 					"vel": Vector2(randf_range(-120.0, 120.0), randf_range(-300.0, -100.0)),
-					"color": grid[r][c],
+					"color": _board_value(r, c),
 				})
+				mega.erase(Vector2i(r, c))
 				grid[r][c] = -1
-				score += 20
+				score += int(20 * mult)
 
 
 func _advance_queue() -> void:
@@ -301,8 +323,9 @@ func _advance_queue() -> void:
 	queue.append(_draw_next_ball())
 	var present := _present_colors()
 	for i in queue.size():
-		if queue[i] != RAINBOW and not present.has(queue[i]):
-			queue[i] = _random_color()
+		var base: int = queue[i] & (MEGA_FLAG - 1)
+		if base != RAINBOW and not present.has(base):
+			queue[i] = _random_color() | (queue[i] & MEGA_FLAG)
 
 
 func _update_effects(delta: float) -> void:
@@ -317,7 +340,12 @@ func _update_effects(delta: float) -> void:
 
 # ---------------------------------------------------------------- drawing
 
-func _draw_ball(pos: Vector2, color: int, radius: float = R, alpha: float = 1.0) -> void:
+func _draw_ball(pos: Vector2, value: int, radius: float = R, alpha: float = 1.0) -> void:
+	var is_mega := (value & MEGA_FLAG) != 0
+	var color := value & (MEGA_FLAG - 1)
+	if color == MEGA:
+		color = 0
+		is_mega = true
 	if color == RAINBOW:
 		for i in 4:
 			var pts := PackedVector2Array([pos])
@@ -331,6 +359,15 @@ func _draw_ball(pos: Vector2, color: int, radius: float = R, alpha: float = 1.0)
 		var col: Color = COLORS[color]
 		col.a = alpha
 		draw_circle(pos, radius - 1.0, col)
+	if is_mega:
+		var gold := Color(1.0, 0.85, 0.2, alpha)
+		draw_arc(pos, radius - 3.0, 0.0, TAU, 32, gold, 4.0)
+		var star := PackedVector2Array()
+		for i in 11:
+			var a := i * TAU / 10.0 - PI / 2.0
+			var rr := radius * (0.55 if i % 2 == 0 else 0.22)
+			star.append(pos + Vector2(cos(a), sin(a)) * rr)
+		draw_polyline(star, Color(1, 1, 1, alpha), 3.0)
 	var hi := Color(1, 1, 1, 0.35 * alpha)
 	draw_circle(pos + Vector2(-radius * 0.3, -radius * 0.3), radius * 0.25, hi)
 	draw_arc(pos, radius - 1.0, 0.0, TAU, 32, Color(0, 0, 0, 0.25 * alpha), 2.0)
@@ -348,7 +385,7 @@ func _draw() -> void:
 	for r in ROWS:
 		for c in _cols(r):
 			if grid[r][c] >= 0:
-				_draw_ball(_cell_pos(r, c), grid[r][c])
+				_draw_ball(_cell_pos(r, c), _board_value(r, c))
 
 	for p in popping:
 		_draw_ball(p.pos, p.color, R * (1.0 + p.t * 0.5), 1.0 - p.t)
@@ -373,9 +410,16 @@ func _draw() -> void:
 	_draw_ball(Vector2(560, 1200), queue[2], 20.0)
 
 	var font := ThemeDB.fallback_font
-	_draw_ball(Vector2(90, 1195), RAINBOW, 28.0)
-	draw_string(font, Vector2(130, 1207), "x %d" % specials, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
-	draw_string(font, Vector2(GRID_X, 1262), "Bag: %d normal + %d special (%d%%) - next special at %d" % [BAG_NORMAL, specials, 100 * specials / (BAG_NORMAL + specials), next_special_at], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color("9aa3d6"))
+	var n_rainbow := bag_specials.count(RAINBOW)
+	var n_mega := bag_specials.count(MEGA)
+	_draw_ball(Vector2(70, 1140), RAINBOW, 28.0)
+	draw_string(font, Vector2(110, 1152), "x %d" % n_rainbow, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
+	_draw_ball(Vector2(70, 1210), MEGA | MEGA_FLAG, 28.0)
+	draw_string(font, Vector2(110, 1222), "x %d" % n_mega, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
+	var total := BAG_NORMAL + bag_specials.size()
+	draw_string(font, Vector2(GRID_X, 1264), "Bag: %d normal + %d special (%d%%) - next special at %d" % [BAG_NORMAL, bag_specials.size(), 100 * bag_specials.size() / total, next_special_at], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color("9aa3d6"))
+	if mult > 1.0:
+		draw_string(font, Vector2(260, 56), "Points x%.1f" % mult, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1.0, 0.85, 0.2))
 	draw_string(font, Vector2(GRID_X, 56), "Score %d" % score, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, Color.WHITE)
 	draw_string(font, Vector2(GRID_X, 56), "Level %d" % level, HORIZONTAL_ALIGNMENT_RIGHT, 16.0 * R, 36, Color("9aa3d6"))
 	if state == State.OVER:
@@ -389,7 +433,7 @@ func _draw_aim() -> void:
 	var d := Vector2(sin(angle), -cos(angle))
 	var left := GRID_X + R
 	var right := GRID_X + 16.0 * R - R
-	var col: Color = Color.WHITE if queue[0] == RAINBOW else COLORS[queue[0]]
+	var col: Color = Color.WHITE if (queue[0] & (MEGA_FLAG - 1)) == RAINBOW else COLORS[queue[0] & (MEGA_FLAG - 1)]
 	col.a = 0.6
 	var travelled := 0.0
 	for i in 160:
